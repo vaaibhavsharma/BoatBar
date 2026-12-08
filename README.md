@@ -47,6 +47,12 @@ The app is ad-hoc signed (not notarized), so every rebuild may trigger the Bluet
 | In-Ear Detection, In-Ear Detection Tone, Multipoint, Speak-Thru | switches |
 | Spatial Audio | appears only on models that support it |
 | Several connected pairs | device switcher at the top of the panel |
+| Battery in menu bar | optional: shows the percentage next to the menu bar icon |
+| Low battery alerts | optional notification at 20 % and 10 % |
+| Noise shortcut | optional global **⌃⌥N** cycles ANC → Ambient → Off, with an on-screen popup |
+| Mode on connect | set ANC / Ambient / Off automatically whenever the earbuds connect |
+
+The optional features are under **Settings** at the bottom of the panel.
 
 Not yet: custom EQ bands, touch-control remapping, find-my-buds, the partner bud's battery, firmware updates.
 
@@ -58,6 +64,7 @@ Sources/
   Earbuds.swift   high-level features on top of RACE (probe, read, write)
   Store.swift     finds connected compatible earbuds, follows connect/disconnect
   main.swift      SwiftUI menu bar panel
+  Extras.swift    settings, global shortcut, on-screen popup, low-battery notifications
 tools/
   race            command-line tool for sending raw RACE commands (for exploring new features/models)
 docs/

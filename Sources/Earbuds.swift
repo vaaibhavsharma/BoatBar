@@ -42,6 +42,9 @@ final class Earbuds: ObservableObject {
 
     @Published private(set) var linkOpen = false
 
+    /// ANC level to return to when cycling back into noise cancellation.
+    private(set) var lastANCLevel: UInt8 = 3
+
     init(device: IOBluetoothDevice) {
         self.device = device
         link = RaceLink(device: device)
@@ -92,6 +95,7 @@ final class Earbuds: ObservableObject {
         link.request(Race.mmiGet, [0x05, 0x00], match: Earbuds.mmi(5)) { [weak self] p in
             guard let self, let p, p.payload.count >= 4, p.payload[2] == 0 else { return }
             self.noise = NoiseMode(filter: p.payload[3])
+            if case .anc(let l) = self.noise, (1...3).contains(l) { self.lastANCLevel = l }
         }
     }
 
@@ -110,7 +114,22 @@ final class Earbuds: ObservableObject {
         case .anc(let f), .ambient(let f), .other(let f): link.request(Race.anc, [0x00, 0x0A, f, 0x01])
         }
         noise = mode
+        if case .anc(let l) = mode, (1...3).contains(l) { lastANCLevel = l }
         refreshNoise()
+    }
+
+    /// ANC → Ambient → Off → ANC. Returns the new mode, or nil if these earbuds have no noise control.
+    @discardableResult
+    func cycleNoise() -> NoiseMode? {
+        guard let cur = noise else { return nil }
+        let next: NoiseMode
+        switch cur {
+        case .anc: next = .ambient(6)
+        case .ambient: next = .off
+        case .off, .other: next = .anc(lastANCLevel)
+        }
+        setNoise(next)
+        return next
     }
 
     func setEQ(_ index: UInt8) {

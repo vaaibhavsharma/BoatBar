@@ -7,6 +7,10 @@ struct BoatBarApp: App {
     @StateObject private var store = Store.shared
 
     init() {
+        HotKey.shared.action = { Store.shared.cycleNoiseOnCurrent() }
+        HotKey.shared.setEnabled(UserDefaults.standard.bool(forKey: Prefs.noiseHotKey))
+        _ = BatteryAlerts.shared   // becomes the notification delegate
+
         // `--preview`: also show the panel in a normal window (handy for screenshots and troubleshooting).
         guard CommandLine.arguments.contains("--preview") else { return }
         DispatchQueue.main.async {
@@ -34,9 +38,30 @@ struct BoatBarApp: App {
         MenuBarExtra {
             PanelView().environmentObject(store)
         } label: {
-            Image(systemName: "earbuds")
+            MenuLabel(store: store)
         }
         .menuBarExtraStyle(.window)
+    }
+}
+
+// MARK: - Menu bar label
+
+struct MenuLabel: View {
+    @ObservedObject var store: Store
+    @AppStorage(Prefs.menuBattery) private var showBattery = false
+    var body: some View {
+        if showBattery, let b = store.current { BatteryLabel(buds: b) }
+        else { Image(systemName: "earbuds") }
+    }
+}
+
+struct BatteryLabel: View {
+    @ObservedObject var buds: Earbuds
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "earbuds")
+            if let p = buds.battery { Text("\(p)%").monospacedDigit() }
+        }
     }
 }
 
@@ -277,6 +302,25 @@ struct FeatureRow: View {
     }
 }
 
+extension Earbuds.NoiseMode {
+    var title: String {
+        switch self {
+        case .off: return "Off"
+        case .ambient: return "Ambient"
+        case .anc(let l):
+            switch l { case 1: return "ANC · Mild"; case 2: return "ANC · Moderate"; case 3: return "ANC · Max"; default: return "Noise Cancellation" }
+        case .other: return "Device Mode"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .off, .other: return "ear"
+        case .ambient: return "person.wave.2.fill"
+        case .anc: return "waveform.badge.minus"
+        }
+    }
+}
+
 extension Earbuds.Toggle {
     var icon: String {
         switch self {
@@ -306,6 +350,7 @@ struct Footer: View {
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     var body: some View {
         VStack(spacing: 0) {
+            SettingsSection()
             MenuRow(title: "Bluetooth Settings…") {
                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings")!)
             }
@@ -322,6 +367,50 @@ struct Footer: View {
             MenuRow(title: "Quit BoatBar", shortcut: "⌘Q") { NSApp.terminate(nil) }
                 .keyboardShortcut("q")
         }
+    }
+}
+
+struct SettingsSection: View {
+    @State private var expanded = false
+    @AppStorage(Prefs.menuBattery) private var menuBattery = false
+    @AppStorage(Prefs.lowBatteryAlerts) private var lowBattery = false
+    @AppStorage(Prefs.noiseHotKey) private var hotKey = false
+    @AppStorage(Prefs.connectMode) private var connectMode = Prefs.ConnectMode.keep.rawValue
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { expanded.toggle() } label: {
+                HStack {
+                    Text("Settings").font(.system(size: 13))
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary).rotationEffect(.degrees(expanded ? 90 : 0))
+                }
+                .padding(.horizontal, 6).padding(.vertical, 4).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if expanded {
+                VStack(alignment: .leading, spacing: 2) {
+                    FeatureRow(icon: "battery.75", title: "Battery in Menu Bar", isOn: menuBattery) { menuBattery = $0 }
+                    FeatureRow(icon: "bell", title: "Low Battery Alerts", isOn: lowBattery) { on in
+                        guard on else { lowBattery = false; return }
+                        BatteryAlerts.requestPermission { ok in lowBattery = ok; if !ok { NSSound.beep() } }
+                    }
+                    FeatureRow(icon: "keyboard", title: "Noise Shortcut \(HotKey.display)", isOn: hotKey) { on in
+                        hotKey = on
+                        HotKey.shared.setEnabled(on)
+                    }
+                    Text("Noise control when earbuds connect").font(.system(size: 11)).foregroundStyle(.secondary)
+                        .padding(.top, 6).padding(.bottom, 4)
+                    Segmented(options: Prefs.ConnectMode.allCases.map { ($0.rawValue, $0.title) },
+                              selection: connectMode) { connectMode = $0 }
+                }
+                .padding(.horizontal, 6).padding(.bottom, 6)
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.15), value: expanded)
     }
 }
 
@@ -349,8 +438,9 @@ struct MenuRow: View {
 enum PreviewWindow { static var window: NSWindow? }
 
 struct VisualEffect: NSViewRepresentable {
+    var material: NSVisualEffectView.Material = .popover
     func makeNSView(context: Context) -> NSVisualEffectView {
-        let v = NSVisualEffectView(); v.material = .popover; v.blendingMode = .behindWindow; v.state = .active; return v
+        let v = NSVisualEffectView(); v.material = material; v.blendingMode = .behindWindow; v.state = .active; return v
     }
     func updateNSView(_ v: NSVisualEffectView, context: Context) {}
 }
