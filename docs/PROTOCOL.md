@@ -86,7 +86,7 @@ All examples are the exact bytes on the wire.
 |---|---|---|
 | ANC / passthrough **on** with filter *F* | `05 5A 06 00 06 0E 00 0A F 01` | `05 5B 08 00 06 0E <st> 0A F 01 …` |
 | **Off** | `05 5A 04 00 06 0E 00 0B` | `05 5B 08 00 06 0E 00 0B …` |
-| Passthrough gain (×100, LE16) | `05 5A 06 00 06 0E 00 0F <g lo> <g hi>` | *(unverified)* |
+| Passthrough gain (×100, LE16) | `05 5A 06 00 06 0E 00 0F <g lo> <g hi>` | `05 5B 08 00 06 0E 00 0F <g lo> <g hi> <?> C5` |
 
 Filter values (from the SDK's `UI_ANC_FILTER` → device mapping):
 
@@ -96,12 +96,23 @@ Filter values (from the SDK's `UI_ANC_FILTER` → device mapping):
 | `1` | ANC 1 | Mild *(assumed)* |
 | `2` | ANC 2 | Moderate *(assumed)* |
 | `3` | ANC 3 | **"ANC"** (the app's notification shortcut uses this) |
-| `4` | ANC 4 | – |
-| `5` | Passthrough 1 | – |
-| `6` | Passthrough 2 | **"Ambient"** (the app's shortcut uses this) |
-| `7` | Passthrough 3 | – |
+| `4` | ANC 4 | – (accepted and read back on the Lucid; the app never offers it, audible effect unknown) |
+| `5` | Passthrough 1 | BoatBar: Ambient · Low |
+| `6` | Passthrough 2 | **"Ambient"** (the app's shortcut uses this); BoatBar: Ambient · Medium |
+| `7` | Passthrough 3 | BoatBar: Ambient · High |
+
+All of `1`–`7` are accepted on the Lucid and read back through `0x0901` module 5. The response to a set is sometimes
+missing even though the change took effect, so always confirm with a read.
 
 The final `01` is the "ANC filter mode" (the app always sends 1).
+
+**Passthrough gain** is acked, and the value then shows up as the gain field of `0x0901` module 5
+(`… 05 00 00 04 64 00` after setting 100), not in module 7, which stays `00 00`. Units and safe range are unknown
+(maybe dB × 100), and it's unclear whether it changes the sound, so BoatBar doesn't expose it.
+
+⚠️ **Don't write it casually.** The value survives a disconnect and reconnect, and after it was set to 100 (`64 00`),
+noise cancellation stopped working on the Lucid. Writing `0000` back only stuck after switching to an ambient
+filter first; in off/ANC it was acked with `04` and ignored. The Lucid's normal value is `00 00`.
 
 On power-up the Lucid reported filter **`0x0A`**, presumably the mode set by its touch controls. Writing `0x0A` back is
 rejected (`status FF`), so it seems to be read-only.
@@ -191,8 +202,8 @@ volume; maybe a counter or level of some kind.
 |---|---|---|
 | Media keys via MMI | `05 5A 04 00 01 11 <key> 00`, keys `55 5A 5B 58 57` | Used by the app's "Music control" diagnostic screen |
 | Which bud is the agent | `0x0CD4`, no payload | Lucid: `FF` (rejected), directly and relayed |
-| SDK / firmware version | `0x0301`, no payload; ASCII string in the response | Lucid: no answer |
-| Device config get / set | `0x2C83 <id LE16>` / `0x2C82 <id LE16> <value>`; id `0` touch lock, `1` auto power-off (`<en LE16> <min LE16>`), `6` sidetone level, `7` sidetone on | Lucid: no answer |
+| SDK / firmware version | `0x0301`, no payload; ASCII string in the response | Lucid: no answer directly; relayed to the partner it returns `FF` |
+| Device config get / set | `0x2C83 <id LE16>` / `0x2C82 <id LE16> <value>`; id `0` touch lock, `1` auto power-off (`<en LE16> <min LE16>`), `6` sidetone level, `7` sidetone on | Lucid: no answer to ids 0/1/6/7, directly or relayed to the partner (re-checked Dec 2026) |
 | Find my buds | `0x2C01 <led> <tone> <channel>` | Same `0x2Cxx` family, so probably unsupported on the Lucid; untested |
 | Charging case battery | The SDK only gets it as a pushed `0x0901` notification: `05 5D 06 00 01 09 67 00 00 <level>` (module `103`; `101` agent, `102` partner, `104` TWS state; parser in `se.k`) | Lucid: never pushed, even with a bud in the case and the lid closed and opened; `0x0901` module `0x67` is rejected. Probably no case reporting on this model |
 | Diagnostic/reset? | `05 5A 04 00 01 11 95 00` | Sent from smart-diagnosis screens; don't send it casually |

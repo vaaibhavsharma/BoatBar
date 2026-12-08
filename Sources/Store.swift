@@ -96,7 +96,7 @@ final class Store: NSObject, ObservableObject {
         switch Prefs.connect {
         case .keep: return
         case .anc: mode = .anc(b.lastANCLevel)
-        case .ambient: mode = .ambient(6)
+        case .ambient: mode = .ambient(b.lastAmbientLevel)
         case .off: mode = .off
         }
         b.setNoise(mode)

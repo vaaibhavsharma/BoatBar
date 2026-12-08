@@ -15,7 +15,7 @@ probed when you open the panel, and anything a model doesn't answer is hidden.
 
 | Model | Status |
 |---|---|
-| Nirvana Lucid | ✅ tested: noise control, EQ preset, battery (both buds), in-ear detection (+tone), multipoint, speak-thru, game mode |
+| Nirvana Lucid | ✅ tested: noise control (incl. ambient level), EQ preset, battery (both buds), in-ear detection (+tone), multipoint, speak-thru, game mode |
 | Nirvana Space, Airdopes Flex 454 ANC, Nirvana 525ANC | 🟡 should work (the boAt app treats them like the Lucid); please report back |
 | Other boAt models | ❓ BoatBar only appears if the earbuds expose the Airoha RACE service. Models on Bluetrum/JieLi/other chips use different protocols; see [CONTRIBUTING](CONTRIBUTING.md) |
 
@@ -42,7 +42,7 @@ The app is ad-hoc signed (not notarized), so every rebuild may trigger the Bluet
 | Feature | Notes |
 |---|---|
 | Battery | both earbuds: the other bud is read by relaying through the connected one |
-| Noise control | Off · Ambient · Noise Cancellation with Mild / Moderate / Max |
+| Noise control | Off · Ambient (Low / Medium / High) · Noise Cancellation (Mild / Moderate / Max) |
 | Equalizer | boAt Signature, or the custom EQ you last saved in the boAt app |
 | In-Ear Detection, In-Ear Detection Tone, Multipoint, Speak-Thru | switches |
 | Game Mode | low-latency audio switch |
@@ -50,7 +50,7 @@ The app is ad-hoc signed (not notarized), so every rebuild may trigger the Bluet
 | Several connected pairs | device switcher at the top of the panel |
 | Battery in menu bar | optional: shows the lower bud's percentage next to the menu bar icon |
 | Low battery alerts | optional notification at 20 % and 10 % |
-| Noise shortcut | optional global **⌃⌥N** cycles ANC → Ambient → Off, with an on-screen popup |
+| Noise shortcut | optional global **⌃⌥N** cycles ANC → Ambient → Off (each returns to its last level), with an on-screen popup |
 | Mode on connect | set ANC / Ambient / Off automatically whenever the earbuds connect |
 
 The optional features are under **Settings** at the bottom of the panel.
