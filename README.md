@@ -26,7 +26,7 @@ Got a different model working (or not)? Open an issue with the output of `tools/
 Requirements: macOS 13 or later, and the Xcode command-line tools (`xcode-select --install`).
 
 ```bash
-git clone <this repo> BoatBar && cd BoatBar
+git clone https://github.com/vaaibhavsharma/BoatBar.git && cd BoatBar
 ./build.sh            # builds a universal app, installs it to /Applications and launches it
 ```
 
