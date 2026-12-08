@@ -1,0 +1,86 @@
+# BoatBar
+
+Control your **boAt earbuds from the Mac menu bar**: noise cancellation, ambient mode, EQ, in-ear detection,
+multipoint and more, without the boAt Hearables phone app.
+
+A small native app (Swift + SwiftUI, under 1 MB, no Electron). It only talks to the earbuds when you open the panel
+or change a setting.
+
+<img src="screenshot.png" width="300" alt="BoatBar panel">
+
+## Supported earbuds
+
+BoatBar speaks the **Airoha RACE** protocol, which boAt uses on its Airoha-based models. Every feature is
+probed when you open the panel, and anything a model doesn't answer is hidden.
+
+| Model | Status |
+|---|---|
+| Nirvana Lucid | ✅ tested: noise control, EQ preset, battery, in-ear detection (+tone), multipoint, speak-thru |
+| Nirvana Space, Airdopes Flex 454 ANC, Nirvana 525ANC | 🟡 should work (the boAt app treats them like the Lucid); please report back |
+| Other boAt models | ❓ BoatBar only appears if the earbuds expose the Airoha RACE service. Models on Bluetrum/JieLi/other chips use different protocols; see [CONTRIBUTING](CONTRIBUTING.md) |
+
+Got a different model working (or not)? Open an issue with the output of `tools/race list`.
+
+## Install
+
+Requirements: macOS 13 or later, and the Xcode command-line tools (`xcode-select --install`).
+
+```bash
+git clone <this repo> BoatBar && cd BoatBar
+./build.sh            # builds a universal app, installs it to /Applications and launches it
+```
+
+* Pair and connect your earbuds in **System Settings → Bluetooth** first, then click the earbuds icon in the menu bar.
+* On first launch, macOS asks for **Bluetooth** permission. Allow it.
+* Turn on **Launch at Login** from the panel if you want it to start with your Mac.
+* `./build.sh --no-open` builds and installs without launching.
+
+The app is ad-hoc signed (not notarized), so every rebuild may trigger the Bluetooth permission prompt again.
+
+## Features
+
+| Feature | Notes |
+|---|---|
+| Battery | for the earbud connected to the Mac |
+| Noise control | Off · Ambient · Noise Cancellation with Mild / Moderate / Max |
+| Equalizer | boAt Signature, or the custom EQ you last saved in the boAt app |
+| In-Ear Detection, In-Ear Detection Tone, Multipoint, Speak-Thru | switches |
+| Spatial Audio | appears only on models that support it |
+| Several connected pairs | device switcher at the top of the panel |
+
+Not yet: custom EQ bands, touch-control remapping, find-my-buds, the partner bud's battery, firmware updates.
+
+## Project layout
+
+```
+Sources/
+  Race.swift      RACE framing + RFCOMM link (channel discovery, request queue, stream parsing)
+  Earbuds.swift   high-level features on top of RACE (probe, read, write)
+  Store.swift     finds connected compatible earbuds, follows connect/disconnect
+  main.swift      SwiftUI menu bar panel
+tools/
+  race            command-line tool for sending raw RACE commands (for exploring new features/models)
+docs/
+  PROTOCOL.md     everything known about the protocol, plus how it was reverse-engineered
+build.sh          build + install script
+```
+
+## Troubleshooting
+
+* **Icon shows "No earbuds connected":** make sure the earbuds are connected (not just paired) in Bluetooth settings.
+  Run `tools/race list` to check whether your model exposes the RACE service.
+* **Stuck on "Connecting…":** only one app can hold the earbuds' control channel at a time. Close the boAt app on a
+  phone that's connected to the same earbuds, then reopen the panel.
+* `open /Applications/BoatBar.app --args --preview` also shows the panel in a normal window
+  (add a file path after `--preview` to save a PNG of it).
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/PROTOCOL.md](docs/PROTOCOL.md). Supporting more models and
+features is very welcome.
+
+## Disclaimer
+
+Unofficial project, not affiliated with or endorsed by boAt / Imagine Marketing Ltd. "boAt" and product names are
+trademarks of their owners. The protocol was worked out for interoperability with hardware the author owns. It uses
+the same commands as the official app, but use it at your own risk.
