@@ -79,6 +79,10 @@ build.sh          build + install script
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/PROTOCOL.md](docs/PROTOCOL.md). Supporting more models and
 features is very welcome.
 
+## License
+
+[MIT](LICENSE)
+
 ## Disclaimer
 
 Unofficial project, not affiliated with or endorsed by boAt / Imagine Marketing Ltd. "boAt" and product names are
