@@ -112,7 +112,11 @@ rejected (`status FF`), so it seems to be read-only.
 |---|---|---|
 | `0x0005` ANC | `05 5A 04 00 01 09 05 00` | `05 00 <st> <filter> <gain LE16>` |
 | `0x0000` EQ preset | `05 5A 04 00 01 09 00 00` | `00 00 <st> <preset idx>` |
-| `0x0007` passthrough gain | `05 5A 04 00 01 09 07 00` | *(unverified)* |
+| `0x0006` game mode | `05 5A 04 00 01 09 06 00` | `06 00 <st> <0/1>` |
+| `0x0007` passthrough gain | `05 5A 04 00 01 09 07 00` | `07 00 <st> <gain LE16>` (Lucid: `00 00`) |
+
+Other modules on the Lucid: `01` → `00 01`, `02` → `00 01 00 00`, `03` → `00 00`, `0A` → `00 00`, `0B` → `00 00`
+(meaning unknown). `04`, `08`, `09`, `0C`–`10` and `65`–`68` are rejected (`FF`).
 
 The earbuds also push `0x5C`/`0x5D` frames with id `0x0901` when their state changes on the device.
 
@@ -132,7 +136,30 @@ before they're sent. **Not implemented yet**; it's a good next contribution.
 `05 5A 03 00 D6 0C <role>`: role `00` = agent (the earbud connected to the Mac), `01` = partner.
 You get an ack `05 5B 03 00 D6 0C 00`, then the value arrives as an **indication**:
 `05 5D 05 00 D6 0C 00 <role> <percent>` (for example `…00 00 58` = 88 %).
-On the Lucid, asking for the partner returned `FF` (rejected), so the partner's battery probably has to be relayed.
+On the Lucid, asking for role `01` (or `02`) returns `FF`: the partner's battery has to be **relayed** (§4.7).
+
+### 4.7 Talking to the other earbud: relay `0x0D00` / `0x0D01`
+
+Only one earbud (the *agent*) holds the link to the Mac. Commands for the other one (the *partner*) are wrapped.
+
+1. **Find the partner:** `05 5A 02 00 00 0D` → `05 5B 08 00 00 0D 00 00 05 0C 03 05`. Read the payload as
+   `<type id>` pairs from the start; the pair whose type is `05` is the partner (here **`05 0C`**).
+2. **Relay a command:** `0x0D01` with payload `<type id>` followed by the **whole inner frame**. Partner battery:
+   `05 5A 0B 00 01 0D 05 0C 05 5A 03 00 D6 0C 00`
+   → ack `05 5B 03 00 01 0D 00`
+   → `05 5D 0B 00 01 0D 05 0C 05 5B 03 00 D6 0C 00` (the partner's response, wrapped)
+   → `05 5D 0D 00 01 0D 05 0C 05 5D 05 00 D6 0C 00 00 60` (the partner's battery indication: 96 %).
+
+The earbuds also **push** this list as an indication (`05 5D … 00 0D …`) whenever the partner leaves or rejoins.
+Putting the partner in the case and closing the lid gave `05 5D 06 00 00 0D 00 00 03 05` (no partner). Opening it
+again gave `05 5D 08 00 00 0D 00 00 05 07 03 05`: the partner came back as **`05 07`**, not `05 0C`, so don't cache the id.
+
+Inside the relay the partner answers as role `00` (itself). In the app this is class `qla` (wrapper) and `mp8` (find partner).
+
+### 4.8 Game mode (low latency): `0x1101`
+
+MMI key action. `05 5A 04 00 01 11 A4 00` = on, `05 5A 04 00 01 11 A5 00` = off, ack `05 5B 03 00 01 11 00`.
+Read it back with `0x0901` module `06` (§4.2). App classes `lr8` (set) / `cq8` (get).
 
 ### 4.5 boAt feature toggles: `0x0320` set / `0x0321` get
 
@@ -146,7 +173,9 @@ These are boAt's own extensions, implemented on top of RACE (the app's class `fm
 | `05` | unknown | – | `05 5A 03 00 21 03 05` | returns `0E` |
 | `06` | **In-ear detection tone / call switching** (needs `00` on) | `05 5A 04 00 20 03 06 01/00` | `05 5A 03 00 21 03 06` | off |
 
-A get response is `05 5B 04 00 21 03 <feature> <value>`, **with no status byte**.
+A get response is `05 5B 04 00 21 03 <feature> <value>`, **with no status byte**. Unsupported features answer
+`02` (on the Lucid: `02`, `04`, `07`–`10`). Feature `05` changes over time (`0E` one day, `0D` later). It's not the
+volume; maybe a counter or level of some kind.
 
 ### 4.6 Second boAt table: `0x0322` / `0x0323`
 
@@ -161,10 +190,14 @@ A get response is `05 5B 04 00 21 03 <feature> <value>`, **with no status byte**
 | What | Bytes / location | Notes |
 |---|---|---|
 | Media keys via MMI | `05 5A 04 00 01 11 <key> 00`, keys `55 5A 5B 58 57` | Used by the app's "Music control" diagnostic screen |
+| Which bud is the agent | `0x0CD4`, no payload | Lucid: `FF` (rejected), directly and relayed |
+| SDK / firmware version | `0x0301`, no payload; ASCII string in the response | Lucid: no answer |
+| Device config get / set | `0x2C83 <id LE16>` / `0x2C82 <id LE16> <value>`; id `0` touch lock, `1` auto power-off (`<en LE16> <min LE16>`), `6` sidetone level, `7` sidetone on | Lucid: no answer |
+| Find my buds | `0x2C01 <led> <tone> <channel>` | Same `0x2Cxx` family, so probably unsupported on the Lucid; untested |
+| Charging case battery | The SDK only gets it as a pushed `0x0901` notification: `05 5D 06 00 01 09 67 00 00 <level>` (module `103`; `101` agent, `102` partner, `104` TWS state; parser in `se.k`) | Lucid: never pushed, even with a bud in the case and the lid closed and opened; `0x0901` module `0x67` is rejected. Probably no case reporting on this model |
 | Diagnostic/reset? | `05 5A 04 00 01 11 95 00` | Sent from smart-diagnosis screens; don't send it casually |
 | Mimi hearing profile | ids `0x1000`/`0x1001` (`dh4` class) | Part of the "personalised sound" feature |
 | Touch-control remapping | Airoha `setGestureStatus` | Lucid options: single tap → default/disable/next/prev/vol±; double tap L → default/disable/next/vol±; R → default/disable/prev/vol± |
-| Find my buds | Airoha `setFindMyBuds(channel, behaviour)` | |
 | Auto play/pause, device rename, sidetone, leakage/sealing test | Airoha SDK `AirohaDeviceControl` | Generic Airoha commands; payloads are in the SDK's `*Stage` classes |
 | Firmware update (FOTA) | Airoha OTA classes | Risky; best left to the official app |
 
@@ -210,7 +243,8 @@ a new feature.
 
 * What does ANC filter `0x0A` mean, and how does it relate to the touch-control ANC toggle?
 * What is boAt feature `05` (returns `0x0E`)?
-* How do you read the partner bud's battery (probably a relayed RACE command)?
+* Does any Airoha boAt model push the case battery (module `0x67`)? The Lucid doesn't.
+* Which side (L/R) is the agent? `0x0CD4` is rejected.
 * Which ANC levels (1–4) does each model actually implement?
 * What is the RFCOMM service `DF21FE2C-…` on channel 7 for?
 * What are the protocols for the Bluetrum / JieLi / other families?

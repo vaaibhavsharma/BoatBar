@@ -25,7 +25,7 @@ struct BoatBarApp: App {
             // `--preview <file.png>`: also save an image of the panel once the earbuds have answered.
             let args = CommandLine.arguments
             if let i = args.firstIndex(of: "--preview"), i + 1 < args.count {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
                     guard let v = w.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
                     v.cacheDisplay(in: v.bounds, to: rep)
                     try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: args[i + 1]))
@@ -60,7 +60,7 @@ struct BatteryLabel: View {
     var body: some View {
         HStack(spacing: 3) {
             Image(systemName: "earbuds")
-            if let p = buds.battery { Text("\(p)%").monospacedDigit() }
+            if let p = buds.lowestBattery { Text("\(p)%").monospacedDigit() }
         }
     }
 }
@@ -126,12 +126,15 @@ struct BudsPanel: View {
             }
 
             let toggles = Earbuds.Toggle.allCases.filter { buds.toggles[$0] != nil }
-            if !toggles.isEmpty || buds.spatial != nil {
+            if !toggles.isEmpty || buds.spatial != nil || buds.gameMode != nil {
                 SectionTitle("Features")
                 VStack(spacing: 2) {
                     ForEach(toggles, id: \.self) { t in
                         FeatureRow(icon: t.icon, title: t.title, isOn: buds.toggles[t] == true,
                                    enabled: t != .inEarTone || buds.toggles[.inEarDetection] != false) { buds.set(t, $0) }
+                    }
+                    if let g = buds.gameMode {
+                        FeatureRow(icon: "gamecontroller", title: "Game Mode (Low Latency)", isOn: g) { buds.setGameMode($0) }
                     }
                     if let s = buds.spatial {
                         FeatureRow(icon: "dot.radiowaves.left.and.right", title: "Spatial Audio", isOn: s) { buds.setSpatial($0) }
@@ -163,9 +166,29 @@ struct Header: View {
                 }
             }
             Spacer(minLength: 8)
-            if let pct = buds.battery { BatteryGauge(percent: pct) }
+            if let pct = buds.lowestBattery { BatteryGauge(percent: pct) }
         }
         .padding(.bottom, 4)
+        if let mine = buds.battery, let other = buds.partnerBattery {
+            HStack(spacing: 14) {
+                BudBattery(title: "Connected bud", percent: mine)
+                BudBattery(title: "Other bud", percent: other)
+            }
+            .padding(.top, 2)
+        }
+    }
+}
+
+/// One earbud's charge, shown under the header when both earbuds answer.
+struct BudBattery: View {
+    let title: String, percent: Int
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "earbuds").font(.system(size: 10))
+            Text(title)
+            Text("\(percent)%").monospacedDigit().foregroundStyle(percent <= 20 ? Color.red : Color.primary)
+        }
+        .font(.system(size: 11)).foregroundStyle(.secondary)
     }
 }
 

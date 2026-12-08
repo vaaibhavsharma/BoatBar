@@ -13,17 +13,35 @@ enum Race {
 
     // Command ids
     static let peqSetIndex: UInt16 = 0x0900   // payload 00 00 <idx>
-    static let mmiGet: UInt16      = 0x0901   // payload <module LE16>; module 0 = EQ index, 5 = ANC
+    static let mmiGet: UInt16      = 0x0901   // payload <module LE16>; module 0 = EQ index, 5 = ANC, 6 = game mode
     static let battery: UInt16     = 0x0CD6   // payload <role>; result arrives as 0x5D indication
     static let anc: UInt16         = 0x0E06   // 00 0A <filter> <mode> = on, 00 0B = off
     static let boatSet: UInt16     = 0x0320   // boAt feature toggles: <feature> <0|1>
     static let boatGet: UInt16     = 0x0321   // <feature> -> <feature> <value>
     static let boatSet2: UInt16    = 0x0322   // second boAt table (spatial audio = 08)
     static let boatGet2: UInt16    = 0x0323
+    static let mmiKey: UInt16      = 0x1101   // MMI key action; A4 00 = game mode on, A5 00 = off
+    static let relayDst: UInt16    = 0x0D00   // -> status, then <type id> pairs; type 05 = partner earbud
+    static let relay: UInt16       = 0x0D01   // <type id> <full inner frame>; replies come back wrapped the same way
 
     static func frame(_ type: UInt8, _ id: UInt16, _ payload: [UInt8]) -> [UInt8] {
         let n = UInt16(payload.count + 2)
         return [0x05, type, UInt8(n & 0xFF), UInt8(n >> 8), UInt8(id & 0xFF), UInt8(id >> 8)] + payload
+    }
+
+    /// Cuts one frame off the front of `bytes`. Returns nil when it doesn't hold a whole frame.
+    static func parse(_ bytes: [UInt8]) -> (packet: RacePacket, size: Int)? {
+        guard bytes.count >= 6, bytes[0] & 0x0F == 0x05 else { return nil }
+        let len = Int(bytes[2]) | Int(bytes[3]) << 8
+        guard len >= 2, bytes.count >= 4 + len else { return nil }
+        return (RacePacket(type: bytes[1], id: UInt16(bytes[4]) | UInt16(bytes[5]) << 8,
+                           payload: Array(bytes[6..<(4 + len)])), 4 + len)
+    }
+
+    /// The frame carried inside a relay (0x0D01) packet from the partner earbud.
+    static func unwrapRelay(_ p: RacePacket) -> RacePacket? {
+        guard p.id == relay, p.type != resp, p.payload.count > 2 else { return nil }
+        return parse(Array(p.payload.dropFirst(2)))?.packet
     }
 }
 
@@ -43,6 +61,8 @@ final class RaceLink: NSObject, IOBluetoothRFCOMMChannelDelegate {
     var onOpen: (() -> Void)?
     var onClose: (() -> Void)?
     var onIndication: ((RacePacket) -> Void)?
+    /// Unsolicited frames from the partner earbud, unwrapped from relay packets.
+    var onPartnerIndication: ((RacePacket) -> Void)?
 
     private struct Pending {
         let bytes: [UInt8]
@@ -127,10 +147,8 @@ final class RaceLink: NSObject, IOBluetoothRFCOMMChannelDelegate {
             guard buffer.count >= 6 else { return }
             let len = Int(buffer[2]) | Int(buffer[3]) << 8
             guard len >= 2 else { buffer.removeFirst(); continue }
-            guard buffer.count >= 4 + len else { return }
-            let pkt = RacePacket(type: buffer[1], id: UInt16(buffer[4]) | UInt16(buffer[5]) << 8,
-                                 payload: Array(buffer[6..<(4 + len)]))
-            buffer.removeFirst(4 + len)
+            guard let (pkt, size) = Race.parse(buffer) else { return }
+            buffer.removeFirst(size)
             handle(pkt)
         }
     }
@@ -141,6 +159,8 @@ final class RaceLink: NSObject, IOBluetoothRFCOMMChannelDelegate {
             inFlight = nil
             p.done(pkt)
             pump()
+        } else if let inner = Race.unwrapRelay(pkt) {
+            onPartnerIndication?(inner)
         } else if pkt.type == Race.indication {
             onIndication?(pkt)
         }
@@ -155,6 +175,16 @@ final class RaceLink: NSObject, IOBluetoothRFCOMMChannelDelegate {
         let m = match ?? { $0.type == Race.resp && $0.id == id }
         queue.append(Pending(bytes: Race.frame(Race.cmd, id, payload), match: m, done: done))
         if channel == nil { open() } else { pump() }
+    }
+
+    /// Sends a command to the partner earbud through the connected one (relay 0x0D01) and waits for the first
+    /// relayed frame that satisfies `match`. `done` gets the unwrapped inner frame.
+    func relay(to dst: [UInt8], _ id: UInt16, _ payload: [UInt8],
+               match: @escaping (RacePacket) -> Bool,
+               done: @escaping (RacePacket?) -> Void) {
+        request(Race.relay, dst + Race.frame(Race.cmd, id, payload),
+                match: { p in Race.unwrapRelay(p).map(match) ?? false },
+                done: { p in done(p.flatMap(Race.unwrapRelay)) })
     }
 
     private func pump() {

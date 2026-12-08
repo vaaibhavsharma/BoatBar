@@ -34,7 +34,11 @@ final class Earbuds: ObservableObject {
     let link: RaceLink
     var name: String { device.name ?? "Earbuds" }
 
+    /// Battery of the earbud the Mac is connected to (the "agent").
     @Published private(set) var battery: Int?
+    /// Battery of the other earbud, read by relaying through the connected one. nil when it isn't reachable.
+    @Published private(set) var partnerBattery: Int?
+    @Published private(set) var gameMode: Bool?
     @Published private(set) var noise: NoiseMode?
     @Published private(set) var eqIndex: UInt8?
     @Published private(set) var toggles: [Toggle: Bool] = [:]
@@ -42,18 +46,32 @@ final class Earbuds: ObservableObject {
 
     @Published private(set) var linkOpen = false
 
+    /// Lowest battery of the two earbuds, for the menu bar and alerts.
+    var lowestBattery: Int? {
+        [battery, partnerBattery].compactMap { $0 }.min()
+    }
+
+    /// Relay destination of the partner earbud (from 0x0D00), found once per connection.
+    private var partnerDst: [UInt8]?
+
     /// ANC level to return to when cycling back into noise cancellation.
     private(set) var lastANCLevel: UInt8 = 3
 
     init(device: IOBluetoothDevice) {
         self.device = device
         link = RaceLink(device: device)
-        link.onClose = { [weak self] in self?.linkOpen = false }
+        link.onClose = { [weak self] in self?.linkOpen = false; self?.partnerDst = nil }
         link.onOpen = { [weak self] in self?.linkOpen = true }
         link.onIndication = { [weak self] pkt in
             // Battery changes, or a mode switched from the earbud's touch controls.
             if pkt.id == Race.battery { self?.parseBattery(pkt) }
             else if pkt.id == Race.mmiGet || pkt.id == Race.anc { self?.refreshNoise() }
+            else if pkt.id == Race.relayDst { self?.partnerChanged(pkt) }
+        }
+        link.onPartnerIndication = { [weak self] pkt in
+            if pkt.type == Race.indication, pkt.id == Race.battery, let p = Earbuds.batteryPercent(pkt) {
+                self?.partnerBattery = p
+            }
         }
     }
 
@@ -64,6 +82,10 @@ final class Earbuds: ObservableObject {
     func refresh() {
         refreshBattery()
         refreshNoise()
+        link.request(Race.mmiGet, [0x06, 0x00], match: Earbuds.mmi(6)) { [weak self] p in
+            guard let self, let p, p.payload.count >= 4, p.payload[2] == 0 else { return }
+            self.gameMode = p.payload[3] != 0
+        }
         link.request(Race.mmiGet, [0x00, 0x00], match: Earbuds.mmi(0)) { [weak self] p in
             guard let self, let p, p.payload.count >= 4, p.payload[2] == 0 else { return }
             self.eqIndex = p.payload[3]
@@ -81,14 +103,52 @@ final class Earbuds: ObservableObject {
     }
 
     func refreshBattery() {
-        link.request(Race.battery, [0x00], match: { $0.type == Race.indication && $0.id == Race.battery }) { [weak self] p in
+        link.request(Race.battery, [0x00], match: Earbuds.isBattery) { [weak self] p in
             if let p { self?.parseBattery(p) }
+        }
+        refreshPartnerBattery()
+    }
+
+    /// The partner earbud answers the same battery command (role 00 = itself) when it's relayed to it.
+    private func refreshPartnerBattery() {
+        guard let dst = partnerDst else {
+            link.request(Race.relayDst, [], done: { [weak self] p in
+                guard let self else { return }
+                guard let dst = p.flatMap(Earbuds.partner(in:)) else { self.partnerBattery = nil; return }
+                self.partnerDst = dst
+                self.refreshPartnerBattery()
+            })
+            return
+        }
+        link.relay(to: dst, Race.battery, [0x00], match: Earbuds.isBattery) { [weak self] p in
+            guard let self else { return }
+            self.partnerBattery = p.flatMap(Earbuds.batteryPercent)
+            if p == nil { self.partnerDst = nil }   // look the partner up again next time
         }
     }
 
+    /// The earbuds push 0x0D00 when the partner leaves or rejoins (e.g. put in the case), and its relay id can change.
+    private func partnerChanged(_ p: RacePacket) {
+        partnerDst = Earbuds.partner(in: p)
+        if partnerDst == nil { partnerBattery = nil } else { refreshPartnerBattery() }
+    }
+
+    /// 0x0D00 lists relay destinations as <type id> pairs; type 05 is the partner earbud.
+    private static func partner(in p: RacePacket) -> [UInt8]? {
+        let b = p.payload
+        guard b.first == 0 else { return nil }
+        return stride(from: 0, to: b.count - 1, by: 2).first { b[$0] == 0x05 }.map { [0x05, b[$0 + 1]] }
+    }
+
+    private static func isBattery(_ p: RacePacket) -> Bool { p.type == Race.indication && p.id == Race.battery }
+
+    private static func batteryPercent(_ p: RacePacket) -> Int? {
+        guard p.payload.count >= 3, p.payload[0] == 0, p.payload[2] <= 100 else { return nil }
+        return Int(p.payload[2])
+    }
+
     private func parseBattery(_ p: RacePacket) {
-        guard p.payload.count >= 3, p.payload[0] == 0, p.payload[2] <= 100 else { return }
-        battery = Int(p.payload[2])
+        if let pct = Earbuds.batteryPercent(p) { battery = pct }
     }
 
     func refreshNoise() {
@@ -143,6 +203,16 @@ final class Earbuds: ObservableObject {
         link.request(Race.boatGet, [t.rawValue], match: Earbuds.boat(Race.boatGet, t.rawValue)) { [weak self] p in
             guard let self, let p, p.payload.count >= 2 else { return }
             self.toggles[t] = p.payload[1] != 0
+        }
+    }
+
+    /// Low-latency "game mode": an MMI key action, read back from module 6.
+    func setGameMode(_ on: Bool) {
+        link.request(Race.mmiKey, [on ? 0xA4 : 0xA5, 0x00])
+        gameMode = on
+        link.request(Race.mmiGet, [0x06, 0x00], match: Earbuds.mmi(6)) { [weak self] p in
+            guard let self, let p, p.payload.count >= 4, p.payload[2] == 0 else { return }
+            self.gameMode = p.payload[3] != 0
         }
     }
 

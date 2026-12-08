@@ -68,7 +68,8 @@ final class Store: NSObject, ObservableObject {
             buds.append(b)
             buds.sort { $0.name < $1.name }
             d.register(forDisconnectNotification: self, selector: #selector(deviceDisconnected(_:device:)))
-            batterySubs[addr] = b.$battery.compactMap { $0 }.removeDuplicates().sink { [weak b] pct in
+            batterySubs[addr] = b.$battery.combineLatest(b.$partnerBattery)
+                .compactMap { [$0, $1].compactMap { $0 }.min() }.removeDuplicates().sink { [weak b] pct in
                 guard let b else { return }
                 BatteryAlerts.shared.update(address: addr, name: b.name, percent: pct)
             }
