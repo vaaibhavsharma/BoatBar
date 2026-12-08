@@ -223,13 +223,12 @@ struct NoiseControl: View {
     private var isANC: Bool { if case .anc = mode { return true }; return false }
     private var isAmbient: Bool { if case .ambient = mode { return true }; return false }
     private var ancLevel: UInt8 { if case .anc(let l) = mode { return l }; return buds.lastANCLevel }
-    private var ambientLevel: UInt8 { if case .ambient(let l) = mode { return l }; return buds.lastAmbientLevel }
 
     var body: some View {
         VStack(spacing: 10) {
             HStack(spacing: 0) {
                 RoundToggle(icon: "ear", title: "Off", on: mode == .off) { buds.setNoise(.off) }
-                RoundToggle(icon: "person.wave.2.fill", title: "Ambient", on: isAmbient) { buds.setNoise(.ambient(ambientLevel)) }
+                RoundToggle(icon: "person.wave.2.fill", title: "Ambient", on: isAmbient) { buds.setNoise(.ambient) }
                 RoundToggle(icon: "waveform.badge.minus", title: "Noise\nCancellation", on: isANC) { buds.setNoise(.anc(ancLevel)) }
             }
             if isANC {
@@ -238,15 +237,8 @@ struct NoiseControl: View {
                 }
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
-            if isAmbient {
-                Segmented(options: Earbuds.NoiseMode.ambientLevels, selection: ambientLevel) {
-                    buds.setNoise(.ambient($0))
-                }
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
         }
         .animation(.easeInOut(duration: 0.18), value: isANC)
-        .animation(.easeInOut(duration: 0.18), value: isAmbient)
     }
 }
 
@@ -334,14 +326,10 @@ struct FeatureRow: View {
 }
 
 extension Earbuds.NoiseMode {
-    /// Passthrough filters 5–7, weakest to strongest. The boAt app's own "Ambient" shortcut uses 6.
-    static let ambientLevels: [(UInt8, String)] = [(5, "Low"), (6, "Medium"), (7, "High")]
-
     var title: String {
         switch self {
         case .off: return "Off"
-        case .ambient(let l):
-            return Self.ambientLevels.first { $0.0 == l }.map { "Ambient · \($0.1)" } ?? "Ambient"
+        case .ambient: return "Ambient"
         case .anc(let l):
             switch l { case 1: return "ANC · Mild"; case 2: return "ANC · Moderate"; case 3: return "ANC · Max"; default: return "Noise Cancellation" }
         case .other: return "Device Mode"

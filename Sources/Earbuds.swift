@@ -6,12 +6,16 @@ import IOBluetooth
 /// Every feature is probed on refresh; anything the earbuds don't answer stays `nil` and is hidden in the menu.
 final class Earbuds: ObservableObject {
     enum NoiseMode: Equatable {
-        case off, anc(UInt8), ambient(UInt8), other(UInt8)
+        case off, anc(UInt8), ambient, other(UInt8)
+        /// Ambient on the Nirvana Lucid: filter 0x0A, written with type 04 (passthrough) instead of 01 (ANC).
+        /// This is what the boAt app and the touch controls set. The generic passthrough filters 5–7 crash the Lucid.
+        static let ambientFilter: UInt8 = 0x0A
+        static let ancType: UInt8 = 0x01, passthroughType: UInt8 = 0x04
         init(filter: UInt8) {
             switch filter {
             case 0: self = .off
             case 1...4: self = .anc(filter)
-            case 5...7: self = .ambient(filter)
+            case NoiseMode.ambientFilter: self = .ambient
             default: self = .other(filter)
             }
         }
@@ -56,8 +60,6 @@ final class Earbuds: ObservableObject {
 
     /// ANC level to return to when cycling back into noise cancellation.
     private(set) var lastANCLevel: UInt8 = 3
-    /// Ambient (passthrough) level, 5–7, to return to when switching back to Ambient.
-    private(set) var lastAmbientLevel: UInt8 = 6
 
     init(device: IOBluetoothDevice) {
         self.device = device
@@ -111,21 +113,26 @@ final class Earbuds: ObservableObject {
         refreshPartnerBattery()
     }
 
+    /// Runs `body` with the partner earbud's relay destination, looking it up first if needed (0x0D00).
+    /// Calls `missing` instead when the partner isn't connected (e.g. in the case).
+    private func withPartner(missing: @escaping () -> Void = {}, _ body: @escaping ([UInt8]) -> Void) {
+        if let dst = partnerDst { body(dst); return }
+        link.request(Race.relayDst, [], done: { [weak self] p in
+            guard let self else { return }
+            guard let dst = p.flatMap(Earbuds.partner(in:)) else { missing(); return }
+            self.partnerDst = dst
+            body(dst)
+        })
+    }
+
     /// The partner earbud answers the same battery command (role 00 = itself) when it's relayed to it.
     private func refreshPartnerBattery() {
-        guard let dst = partnerDst else {
-            link.request(Race.relayDst, [], done: { [weak self] p in
+        withPartner(missing: { [weak self] in self?.partnerBattery = nil }) { [weak self] dst in
+            self?.link.relay(to: dst, Race.battery, [0x00], match: Earbuds.isBattery) { [weak self] p in
                 guard let self else { return }
-                guard let dst = p.flatMap(Earbuds.partner(in:)) else { self.partnerBattery = nil; return }
-                self.partnerDst = dst
-                self.refreshPartnerBattery()
-            })
-            return
-        }
-        link.relay(to: dst, Race.battery, [0x00], match: Earbuds.isBattery) { [weak self] p in
-            guard let self else { return }
-            self.partnerBattery = p.flatMap(Earbuds.batteryPercent)
-            if p == nil { self.partnerDst = nil }   // look the partner up again next time
+                self.partnerBattery = p.flatMap(Earbuds.batteryPercent)
+                if p == nil { self.partnerDst = nil }   // look the partner up again next time
+            }
         }
     }
 
@@ -170,10 +177,19 @@ final class Earbuds: ObservableObject {
 
     // MARK: writes
 
+    /// Noise control isn't passed on to the other earbud by the firmware (game mode and the boAt toggles are),
+    /// so the same command is sent to both: directly to the connected one, relayed to the partner.
     func setNoise(_ mode: NoiseMode) {
+        let payload: [UInt8]
         switch mode {
-        case .off: link.request(Race.anc, [0x00, 0x0B])
-        case .anc(let f), .ambient(let f), .other(let f): link.request(Race.anc, [0x00, 0x0A, f, 0x01])
+        case .off: payload = [0x00, 0x0B]
+        case .anc(let f): payload = [0x00, 0x0A, f, NoiseMode.ancType]
+        case .ambient: payload = [0x00, 0x0A, NoiseMode.ambientFilter, NoiseMode.passthroughType]
+        case .other: return   // a mode only the earbuds know; nothing to send
+        }
+        link.request(Race.anc, payload)
+        withPartner { [weak self] dst in
+            self?.link.relay(to: dst, Race.anc, payload, match: { $0.type == Race.resp && $0.id == Race.anc }, done: { _ in })
         }
         noise = mode
         remember(mode)
@@ -181,11 +197,7 @@ final class Earbuds: ObservableObject {
     }
 
     private func remember(_ mode: NoiseMode?) {
-        switch mode {
-        case .anc(let l) where (1...3).contains(l): lastANCLevel = l
-        case .ambient(let l): lastAmbientLevel = l
-        default: break
-        }
+        if case .anc(let l) = mode, (1...3).contains(l) { lastANCLevel = l }
     }
 
     /// ANC → Ambient → Off → ANC. Returns the new mode, or nil if these earbuds have no noise control.
@@ -194,7 +206,7 @@ final class Earbuds: ObservableObject {
         guard let cur = noise else { return nil }
         let next: NoiseMode
         switch cur {
-        case .anc: next = .ambient(lastAmbientLevel)
+        case .anc: next = .ambient
         case .ambient: next = .off
         case .off, .other: next = .anc(lastANCLevel)
         }

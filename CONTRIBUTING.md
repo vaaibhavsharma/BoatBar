@@ -30,6 +30,52 @@ Good next tasks:
 * Touch-control remapping, find-my-buds
 * A proper app icon, notarized release builds, a Homebrew cask
 
+## Record what the boAt app sends
+
+The fastest way to learn a feature's exact bytes is to record the boAt Hearables app using it, then decode the
+recording with `tools/snoop.py` (it reads iPhone `.pklg` and Android `btsnoop_hci.log` files, over classic RFCOMM
+and BLE alike). On the Lucid the app opens a BLE link (`Lucid_BLE`) that only appears after you tap **Connect** in
+the app, so start recording before that.
+
+In both cases, record **one session**: force-quit the boAt app, open it, tap **Connect**, then use each feature
+once, about 5 seconds apart, and note the order. For example: each EQ preset → a custom EQ change → every toggle on
+and off → game mode → touch-control remap → find my buds → any other screen (sound personalisation, device info).
+
+### iPhone
+
+1. **Install Apple's Bluetooth logging profile** on the iPhone: on
+   [developer.apple.com/bug-reporting/profiles-and-logs](https://developer.apple.com/bug-reporting/profiles-and-logs/)
+   (free Apple ID) pick *Bluetooth* for iOS, open it on the iPhone, and install it in Settings (it then appears under
+   *General → VPN & Device Management*). Restart the iPhone if it asks.
+2. **Get PacketLogger** on the Mac: download *Additional Tools for Xcode* (same site, Downloads) and open
+   `Hardware/PacketLogger.app`.
+3. **Record:** connect the iPhone by USB (trust the Mac), start a new iOS trace in PacketLogger (File menu), then do
+   the session above. Stop and save the trace as a `.pklg` file.
+4. **Decode:** `python3 tools/snoop.py capture.pklg --raw`
+5. Remove the profile afterwards (it also expires on its own after a few days).
+
+### Android
+
+1. **Turn on the log.** Settings → About phone → tap *Build number* 7 times to unlock Developer options. Then
+   Developer options → *Enable Bluetooth HCI snoop log* → **Enabled** (not "Filtered", which cuts the payloads).
+   Turn Bluetooth off and on again so a fresh log starts.
+2. **Record** the session above.
+3. **Get the log onto the Mac** (USB debugging on):
+   ```bash
+   adb bugreport bugreport.zip
+   unzip -o bugreport.zip 'FS/data/misc/bluetooth/logs/*' -d snoop
+   ```
+   The file is `btsnoop_hci.log` (the path varies by phone; `unzip -l bugreport.zip | grep btsnoop` finds it).
+4. **Decode it:**
+   ```bash
+   python3 tools/snoop.py snoop/FS/data/misc/bluetooth/logs/btsnoop_hci.log --raw
+   ```
+   `→` is the phone sending, `←` the earbuds answering. Match the timestamps to the order from step 2.
+5. Turn the snoop log off again in Developer options.
+
+The recordings hold *all* Bluetooth traffic while they run (other devices too), and an Android bug report holds much
+more than that. Keep them private: share the decoded output, not the files.
+
 ## Add another chip family (Bluetrum, JieLi, …)
 
 The boAt app ships SDKs for several vendors (PROTOCOL.md §1). A new family needs:

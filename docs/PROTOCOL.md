@@ -33,8 +33,12 @@ The other families are open for contribution (see `CONTRIBUTING.md`).
 
 ## 2. Finding the control channel
 
-Your Mac sees these earbuds as an ordinary classic-Bluetooth headset (A2DP/AVRCP/HFP). **No BLE GATT** is used
-for control. An SDP query shows, alongside the audio profiles:
+Your Mac sees these earbuds as an ordinary classic-Bluetooth headset (A2DP/AVRCP/HFP), and RACE works over
+classic RFCOMM. The Lucid **also** has a BLE control link: when the boAt app connects, the phone shows a second
+device, **`Lucid_BLE`**, and the app talks to the buds over that. `Lucid_BLE` isn't advertised normally; it only
+appears after tapping *Connect* in the app, so the app probably switches it on first (likely with a command over
+RFCOMM; not yet captured) (the RACE relay list `0x0D00` then gains a
+type `02` entry). The same RACE commands work over RFCOMM, which is what BoatBar uses. An SDP query shows, alongside the audio profiles:
 
 | SDP record | Service class UUID | RFCOMM channel (on a Lucid) |
 |---|---|---|
@@ -46,7 +50,7 @@ but the protocol descriptor list (attribute `0x0004`) actually says **3**. Openi
 `kIOReturnError`. Always parse attribute 4 yourself: find the `{UUID 0x0003, uint channel}` sequence.
 `Sources/Race.swift → RaceLink.raceChannel(of:)` does this.
 
-Other UUIDs the app knows, for its BLE-based Airoha products (unused by the Lucid):
+Other UUIDs the app knows, for its BLE-based Airoha products (probably what `Lucid_BLE` uses; unchecked):
 `5052494D-2DAB-0341-6972-6F6861424C45` (reads "PRIM…AirohaBLE" in ASCII),
 `43484152-2DAB-3241-…` / `43484152-2DAB-3141-…` (TX/RX characteristics), and `49535343-…` (Microchip transparent UART).
 
@@ -97,12 +101,40 @@ Filter values (from the SDK's `UI_ANC_FILTER` → device mapping):
 | `2` | ANC 2 | Moderate *(assumed)* |
 | `3` | ANC 3 | **"ANC"** (the app's notification shortcut uses this) |
 | `4` | ANC 4 | – (accepted and read back on the Lucid; the app never offers it, audible effect unknown) |
-| `5` | Passthrough 1 | BoatBar: Ambient · Low |
-| `6` | Passthrough 2 | **"Ambient"** (the app's shortcut uses this); BoatBar: Ambient · Medium |
-| `7` | Passthrough 3 | BoatBar: Ambient · High |
+| `5` | Passthrough 1 | ⚠️ crashes the Lucid |
+| `6` | Passthrough 2 | the app's notification shortcut uses this; ⚠️ crashes the Lucid |
+| `7` | Passthrough 3 | ⚠️ crashes the Lucid |
+| `0A` | **Ambient on the Lucid** | what the boAt app's Ambient and the touch controls set; write with type `04` (below) |
 
-All of `1`–`7` are accepted on the Lucid and read back through `0x0901` module 5. The response to a set is sometimes
-missing even though the change took effect, so always confirm with a read.
+**Ambient on the Lucid is filter `0A`, not 5–7.** With Ambient switched on from the boAt app, `0x0901` module 5
+reads `00 0A 00 00`; nothing else in the status modules or boAt toggles changes.
+
+The last byte of the on-command is a **type**, not a constant: `01` = ANC, `04` = passthrough. Filter `0A` is
+rejected (`FF`) with types `00`–`03` and accepted with `04`:
+
+| Action | Command | Response |
+|---|---|---|
+| **Ambient on** (Lucid) | `05 5A 06 00 06 0E 00 0A 0A 04` | `05 5B 08 00 06 0E 00 0A 0A 04 …`, then module 5 reads `0A` |
+
+Verified on a Nirvana Lucid (Dec 2026): it sounds the same as the app's Ambient, the buds stay connected (the
+partner keeps its relay id), and switching between Off, ANC `1`–`3` and Ambient in any order works.
+
+⚠️ Filters `5`–`7` are accepted and read back, but on the Lucid they make the buds **restart** (they drop off
+Bluetooth and the partner rejoins under a new relay id) and, with a raised passthrough gain, produced a loud
+feedback squeal. Don't send them to a Lucid. BoatBar only sends Off and ANC `1`–`3`.
+
+The response to a set is sometimes missing even though the change took effect, so always confirm with a read.
+
+⚠️ **Noise control only changes the earbud you send it to.** On the Lucid, `0x0E06` to the connected bud leaves the
+other one as it was (seen: connected bud Off, partner still Ambient; ANC audible in one ear only). Send the same
+command to the partner through the relay (§4.7) too:
+`05 5A 0E 00 01 0D 05 <id> 05 5A 06 00 06 0E 00 0A 03 01` → ack, then the partner's wrapped `0E06` response. Read
+each bud's state back with a relayed `0x0901` module 5. The firmware does this itself in its own flows: turning
+Speak-Thru off made the connected bud relay `0E06 00 0A 03 01` to the partner unprompted. Game mode (`0x1101`) and the
+boAt toggles (`0x0320`) *are* passed on by the firmware, so they need only one command.
+
+While **Speak-Thru** is on, module 5 reports filter **`0B`**; it goes back to the previous filter when Speak-Thru
+turns off.
 
 The final `01` is the "ANC filter mode" (the app always sends 1).
 
@@ -114,8 +146,7 @@ The final `01` is the "ANC filter mode" (the app always sends 1).
 noise cancellation stopped working on the Lucid. Writing `0000` back only stuck after switching to an ambient
 filter first; in off/ANC it was acked with `04` and ignored. The Lucid's normal value is `00 00`.
 
-On power-up the Lucid reported filter **`0x0A`**, presumably the mode set by its touch controls. Writing `0x0A` back is
-rejected (`status FF`), so it seems to be read-only.
+On power-up the Lucid reported filter **`0x0A`**, i.e. it started in Ambient (see above).
 
 ### 4.2 Read status: `0x0901` ("MMI get"), keyed by module id
 
@@ -252,7 +283,8 @@ a new feature.
 
 ## 7. Open questions
 
-* What does ANC filter `0x0A` mean, and how does it relate to the touch-control ANC toggle?
+* What do the other type bytes (`02`, `03`, …) select, and are there other passthrough filters besides `0A`?
+* What does the app send to make the earbuds start advertising `Lucid_BLE`?
 * What is boAt feature `05` (returns `0x0E`)?
 * Does any Airoha boAt model push the case battery (module `0x67`)? The Lucid doesn't.
 * Which side (L/R) is the agent? `0x0CD4` is rejected.
